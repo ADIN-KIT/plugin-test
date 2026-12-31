@@ -1,0 +1,14 @@
+{
+  "name": "adin-test",
+  "description": "[테스트용] NHN AD 사내 Claude 플러그인",
+  "owner": {
+    "name": "NHN AD"
+  },
+  "plugins": [
+    {
+      "name": "adin-kit-test",
+      "source": "./plugin",
+      "description": "[테스트용] 마케터와 기획자가 함께 사용하고 개선하는 공용 스킬"
+    }
+  ]
+}

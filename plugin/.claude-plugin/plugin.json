@@ -1,6 +1,6 @@
 {
   "name": "adin-kit-test",
-  "version": "0.28.3-test.1",
+  "version": "0.29.0-test.1",
   "description": "[테스트용] 집행 전 점검, 리포트 수치 검증, 기획서 점검, 스토리보드 작성, AI 검색 노출 점검 스킬과 노하우를 제공합니다.",
   "author": {
     "name": "NHN AD"

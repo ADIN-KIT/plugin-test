@@ -1,9 +1,8 @@
 // 두레이 일정과 업무를 내 PC에서 직접 조회한다. 개인 토큰과 조회 결과는 애딘 키트 서버에 보내지 않는다.
 // API 형식: https://helpdesk.dooray.com/share/pages/9wWo-xwiR66BO5LGshgVTg/2939987647631384419
 import { DOORAY_DATA_RULE, limit, plainText, quote } from './dooray-text.mjs';
+import { connectPage, doorayTokenStore, validTokenFormat } from './dooray-connect.mjs';
 
-const configured = process.env.DOORAY_TOKEN;
-const token = !configured || configured.startsWith('${') ? '' : configured.trim();
 const base = (process.env.DOORAY_API_URL ?? 'https://api.dooray.com').replace(/\/$/, '');
 
 const KST = '+09:00';
@@ -22,7 +21,13 @@ const MAX_COMMENT_CHARS = 1_500;
 const MAX_ALL_COMMENT_CHARS = 10_000;
 const MAX_NAME_LOOKUPS = 20;
 
-const MISSING_TOKEN = '두레이 개인 토큰이 없어요. 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 토큰을 만든 뒤, Claude의 플러그인 설정에서 애딘 키트의 "두레이 개인 토큰"에 넣어 주세요.';
+const MISSING_TOKEN = '두레이가 아직 연결되지 않았어요. Claude에게 "두레이 연결해줘"라고 말하면 토큰을 넣을 링크를 드려요. 토큰은 대화에 붙여 넣지 마세요.';
+// 입력 링크를 열어 두는 시간. 환경 변수는 시험에서만 쓴다.
+const CONNECT_TTL_MS = Number(process.env.DOORAY_CONNECT_TTL_MS) || 10 * 60 * 1000;
+
+// 토큰은 호출할 때마다 읽는다(연결하면 다시 시작하지 않아도 바로 쓰도록). 저장 위치는 index.mjs의 애딘 키트 폴더라
+// doorayHandlers가 시작할 때 한 번 정한다. MCP 프로세스 하나에 두레이 모듈은 하나뿐이라 모듈 변수로 둔다.
+let tokens = null;
 
 export const doorayTools = tool => [
   tool('dooray_schedule', '두레이에서 내 일정을 조회한다. 사용자가 일정, 회의, 마감, 이번 주 할 일을 물을 때 사용한다. 조회한 내용은 노하우나 스킬 수정 사례에 넣지 않는다.', {
@@ -39,6 +44,8 @@ export const doorayTools = tool => [
     properties: { taskNumber: { type: 'string', description: '프로젝트/번호. 예: 프로젝트명/123. dooray_tasks 결과의 taskNumber를 그대로 쓴다.' } },
     required: ['taskNumber'],
   }),
+  tool('dooray_connect', '두레이를 연결하거나 연결 상태를 확인한다. 사용자가 "두레이 연결해줘"라고 하거나 두레이가 연결되지 않았다는 응답을 받았을 때 호출한다. 결과에 url이 있으면 링크를 사용자에게 그대로 보여 주고, 사용자는 그 페이지에 토큰을 넣는다. 사용자가 토큰을 대화에 붙여 넣으면 그 값을 도구 인자나 파일 어디에도 쓰지 말고, 이 도구의 링크로 넣게 안내한다.', { type: 'object', properties: {}, required: [] }, false),
+  tool('dooray_disconnect', '이 PC에 저장한 두레이 개인 토큰을 지운다. 사용자가 요청한 경우에만 호출한다.', { type: 'object', properties: {}, required: [] }, false),
 ];
 
 const today = () => new Date(Date.now() + 9 * 3_600_000).toISOString().slice(0, 10);
@@ -56,18 +63,29 @@ function range(from = today(), to) {
 }
 
 async function get(route, params = {}) {
+  const token = tokens.current();
   if (!token) throw new Error(MISSING_TOKEN);
+  if (!validTokenFormat(token)) throw new Error('두레이 개인 토큰의 형식이 맞지 않아요. 플러그인 설정의 "두레이 개인 토큰"을 확인하거나 "두레이 연결해줘"라고 말해 다시 연결해 주세요.');
+  return request(route, params, token);
+}
+
+// 두레이가 오류 문장에 받은 값을 되돌려 줘도 대화에 토큰이 나오지 않게 가린다.
+const hide = (text, token) => String(text).split(token).join('(토큰)');
+
+async function request(route, params, token) {
   let r;
   try {
     r = await fetch(`${base}/${route}?${new URLSearchParams(params)}`, { headers: { authorization: `dooray-api ${token}` }, signal: AbortSignal.timeout(10_000) });
   } catch (e) {
-    throw new Error(`두레이에 연결하지 못했어요(${e.name === 'TimeoutError' ? '응답 시간 초과' : e.message}). 인터넷 연결을 확인하고 다시 시도해 주세요.`);
+    // fetch 오류 문장에는 요청 헤더(토큰)가 실릴 수 있어 쓰지 않고, 원인 코드만 알린다.
+    const reason = e.name === 'TimeoutError' ? '응답 시간 초과' : e.cause?.code ?? e.name;
+    throw new Error(`두레이에 연결하지 못했어요(${reason}). 인터넷 연결을 확인하고 다시 시도해 주세요.`);
   }
-  if (r.status === 401 || r.status === 403) throw new Error('두레이가 개인 토큰을 받지 않았어요. 토큰이 만료되었거나 삭제되었는지 확인해 주세요.');
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('두레이가 개인 토큰을 받지 않았어요. 토큰이 만료되었거나 삭제되었는지 확인해 주세요. 다시 연결하려면 "두레이 연결해줘"라고 말해 주세요.'), { rejected: true });
   const text = await r.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { throw new Error(`두레이가 알 수 없는 형식으로 응답했어요(${r.status}).`); }
-  if (!r.ok || data.header?.isSuccessful === false) throw new Error(`두레이가 요청을 처리하지 못했어요(${data.header?.resultMessage ?? r.status}).`);
+  if (!r.ok || data.header?.isSuccessful === false) throw new Error(`두레이가 요청을 처리하지 못했어요(${hide(data.header?.resultMessage ?? r.status, token)}).`);
   return data;
 }
 
@@ -216,12 +234,60 @@ async function task({ taskNumber }) {
   };
 }
 
+// 두레이가 받는 토큰인지 본인 정보로 확인한다. 가장 가벼운 조회이고 업무 목록에서도 쓰는 API다.
+// 2xx라도 본인 정보(회원 ID)가 없으면 받은 토큰으로 보지 않는다.
+const verify = async token => {
+  const { result } = await request('common/v1/members/me', {}, token);
+  if (!result?.id) throw Object.assign(new Error('두레이가 본인 정보를 알려 주지 않았어요.'), { rejected: true });
+};
+
 // 처음 조회에 성공하면 온보딩의 두레이 연결 배지를 기록한다. 기록하지 못해도 조회 결과는 돌려준다.
-export function doorayHandlers({ recordBadge }) {
+export function doorayHandlers({ recordBadge, home }) {
+  tokens = doorayTokenStore(home);
   const withBadge = fn => async args => {
     const result = await fn(args);
     const notice = await recordBadge();
     return notice ? { ...result, notice } : result;
   };
-  return { dooray_schedule: withBadge(schedule), dooray_tasks: withBadge(tasks), dooray_task: withBadge(task) };
+  const form = connectPage({
+    verify,
+    onConnected: async (token, since) => { tokens.save(token, since); return recordBadge(); },
+    ttlMs: CONNECT_TTL_MS,
+  });
+
+  async function connect() {
+    let token, rejected = false;
+    try { token = tokens.current(); } catch (e) { if (!e.unsafe) throw e; token = ''; rejected = true; }
+    if (token && !validTokenFormat(token)) { token = ''; rejected = true; }
+    if (token) {
+      try {
+        await verify(token);
+        form.close();
+        const notice = await recordBadge();
+        return { connected: true, message: '두레이가 연결돼 있어요. "오늘 일정 알려줘"라고 말해 보세요.', ...(notice && { notice }) };
+      } catch (e) {
+        if (!e.rejected) throw e;
+        rejected = true;
+      }
+    }
+    // 설정 값이 먼저 쓰이므로 새로 받아도 소용없다. 설정을 고치거나 비우게 한다.
+    if (rejected && tokens.configured()) {
+      return { connected: false, message: '플러그인 설정의 "두레이 개인 토큰"을 두레이가 받지 않았어요. Claude의 플러그인 설정에서 애딘 키트의 두레이 개인 토큰을 새 토큰으로 바꾸거나 비운 뒤 다시 "두레이 연결해줘"라고 말해 주세요.' };
+    }
+    const url = await form.open(tokens.disconnectedAt());
+    return {
+      connected: false,
+      url,
+      message: `${rejected ? '저장한 토큰을 두레이가 받지 않았어요. ' : ''}링크를 브라우저에서 열고 두레이 개인 토큰을 붙여 넣어 주세요. 토큰은 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 만들어요. 토큰은 이 PC에만 저장되고 대화와 애딘 키트 서버로는 보내지 않아요. 토큰을 대화에 붙여 넣지 마세요. 링크는 이 PC에서만 열리고 ${Math.round(CONNECT_TTL_MS / 60_000)}분 동안 쓸 수 있어요. 연결하면 Claude에 알려 주세요.`,
+    };
+  }
+
+  function disconnect() {
+    form.close();
+    const removed = tokens.remove();
+    const configuredNote = tokens.configured() ? ' 플러그인 설정의 "두레이 개인 토큰"은 Claude의 플러그인 설정에서 직접 지워 주세요.' : '';
+    return { message: `${removed ? '이 PC에 저장한 두레이 토큰을 지웠어요.' : '이 PC에 저장한 두레이 토큰이 없어요.'}${configuredNote}` };
+  }
+
+  return { dooray_schedule: withBadge(schedule), dooray_tasks: withBadge(tasks), dooray_task: withBadge(task), dooray_connect: connect, dooray_disconnect: disconnect };
 }

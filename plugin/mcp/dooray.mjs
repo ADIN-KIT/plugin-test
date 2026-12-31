@@ -13,7 +13,7 @@ const MAX_PROJECTS = 30; // 프로젝트를 가로지르는 업무 목록 API가
 const PAGE_SIZE = 100;
 const CALL_INTERVAL_MS = 250; // 초당 4회를 넘지 않도록 간격을 둔다.
 
-const MISSING_TOKEN = '두레이 개인 토큰이 없어요. 두레이 웹의 설정 > API > 개인 인증 토큰에서 토큰을 만든 뒤, Claude의 플러그인 설정에서 애딘 키트의 "두레이 개인 토큰"에 넣어 주세요.';
+const MISSING_TOKEN = '두레이 개인 토큰이 없어요. 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 토큰을 만든 뒤, Claude의 플러그인 설정에서 애딘 키트의 "두레이 개인 토큰"에 넣어 주세요.';
 
 export const doorayTools = tool => [
   tool('dooray_schedule', '두레이에서 내 일정을 조회한다. 사용자가 일정, 회의, 마감, 이번 주 할 일을 물을 때 사용한다. 조회한 내용은 노하우나 스킬 수정 사례에 넣지 않는다.', {

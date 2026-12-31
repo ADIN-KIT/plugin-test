@@ -22,7 +22,8 @@ claude plugin install adin-kit-test@adin-test
 
 1. Customize > Plugins에서 배포판 "adin-kit"을 끕니다(설치한 경우).
 2. Discover에서 Add > Add marketplace를 누르고 `ADIN-KIT/plugin-test`를 입력합니다.
-3. 마켓플레이스 목록의 "adin-kit-test"를 설치합니다. 서버 주소는 기본값을 그대로 둡니다.
+3. 마켓플레이스 목록의 "adin-kit-test"를 설치합니다.
+4. 설치한 플러그인을 열어 "설정" 탭에서 두레이 개인 토큰을 입력합니다(선택). 토큰은 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 만듭니다. 서버 주소는 비워 둡니다. 저장한 값은 새 대화부터 적용됩니다.
 
 ## 업데이트
 

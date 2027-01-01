@@ -22,7 +22,10 @@ const MAX_COMMENT_CHARS = 1_500;
 const MAX_ALL_COMMENT_CHARS = 10_000;
 const MAX_NAME_LOOKUPS = 20;
 
-const MISSING_TOKEN = '두레이가 아직 연결되지 않았어요. Claude에게 "두레이 연결해줘"라고 말하면 토큰을 넣을 링크를 드려요. 토큰은 대화에 붙여 넣지 마세요.';
+const CONFIGURED_REJECTED = '플러그인 설정의 "두레이 연결 키"가 맞지 않아요. 두레이에서 키를 새로 만들어 Claude의 플러그인 설정에서 그 칸을 새 키로 바꾸거나, 칸을 비운 뒤 "두레이 연결해줘"라고 말해 주세요.';
+// 설정 칸에 키가 있으면 dooray_connect가 링크를 주지 않으므로, 형식이 틀려도 설정 칸부터 바꾸게 한다(#979).
+const CONFIGURED_BAD_FORMAT = '플러그인 설정의 "두레이 연결 키"의 형식이 맞지 않아요. 두레이에서 복사한 글자만 넣도록 Claude의 플러그인 설정에서 그 칸을 새 키로 바꾸거나, 칸을 비운 뒤 "두레이 연결해줘"라고 말해 주세요.';
+const MISSING_TOKEN = '두레이가 아직 연결되지 않았어요. Claude에게 "두레이 연결해줘"라고 말하면 두레이 연결 키를 넣을 링크를 드려요. 연결 키는 대화에 붙여 넣지 마세요.';
 // 입력 링크를 열어 두는 시간. 환경 변수는 시험에서만 쓴다.
 const CONNECT_TTL_MS = Number(process.env.DOORAY_CONNECT_TTL_MS) || 10 * 60 * 1000;
 
@@ -66,8 +69,14 @@ function range(from = today(), to) {
 async function get(route, params = {}) {
   const token = tokens.current();
   if (!token) throw new Error(MISSING_TOKEN);
-  if (!validTokenFormat(token)) throw new Error('두레이 개인 토큰의 형식이 맞지 않아요. 플러그인 설정의 "두레이 개인 토큰"을 확인하거나 "두레이 연결해줘"라고 말해 다시 연결해 주세요.');
-  return request(route, params, token);
+  if (!validTokenFormat(token)) throw new Error(tokens.configured() ? CONFIGURED_BAD_FORMAT : '두레이 연결 키의 형식이 맞지 않아요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.');
+  try {
+    return await request(route, params, token);
+  } catch (e) {
+    // 설정에 넣은 키가 남아 있으면 dooray_connect가 링크를 주지 않으므로 설정 칸부터 바꾸게 한다.
+    if (e.rejected && tokens.configured()) throw Object.assign(new Error(CONFIGURED_REJECTED), { rejected: true });
+    throw e;
+  }
 }
 
 // 두레이가 오류 문장에 받은 값을 되돌려 줘도 대화에 토큰이 나오지 않게 가린다.
@@ -82,7 +91,7 @@ async function request(route, params, token) {
     const reason = e.name === 'TimeoutError' ? '응답 시간 초과' : e.cause?.code ?? e.name;
     throw new Error(`두레이에 연결하지 못했어요(${reason}). 인터넷 연결을 확인하고 다시 시도해 주세요.`);
   }
-  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('두레이가 개인 토큰을 받지 않았어요. 토큰이 만료되었거나 삭제되었는지 확인해 주세요. 다시 연결하려면 "두레이 연결해줘"라고 말해 주세요.'), { rejected: true });
+  if (r.status === 401 || r.status === 403) throw Object.assign(new Error('두레이 연결 키가 맞지 않아요. 두레이에서 키를 새로 만든 뒤 "두레이 연결해줘"라고 말해 다시 붙여 넣어 주세요.'), { rejected: true });
   const text = await r.text();
   let data;
   try { data = text ? JSON.parse(text) : {}; } catch { throw new Error(`두레이가 알 수 없는 형식으로 응답했어요(${r.status}).`); }
@@ -270,7 +279,9 @@ export function doorayHandlers({ recordBadge, home, vault }) {
       else if (!e.vault) throw e;
       token = '';
     }
-    if (token && !validTokenFormat(token)) { token = ''; rejected = true; }
+    // 형식이 틀린 설정 칸 키는 두레이에 보내지 않았으므로 거절과 따로 안내한다(#979 리뷰 1).
+    const badFormat = Boolean(token) && !validTokenFormat(token);
+    if (badFormat) { token = ''; rejected = true; }
     if (token) {
       try {
         await verify(token);
@@ -286,21 +297,22 @@ export function doorayHandlers({ recordBadge, home, vault }) {
     }
     // 설정 값이 먼저 쓰이므로 새로 받아도 소용없다. 설정을 고치거나 비우게 한다.
     if (rejected && tokens.configured()) {
-      return { connected: false, message: '플러그인 설정의 "두레이 개인 토큰"을 두레이가 받지 않았어요. Claude의 플러그인 설정에서 애딘 키트의 두레이 개인 토큰을 새 토큰으로 바꾸거나 비운 뒤 다시 "두레이 연결해줘"라고 말해 주세요.' };
+      if (badFormat) return { connected: false, message: CONFIGURED_BAD_FORMAT };
+      return { connected: false, message: '플러그인 설정의 "두레이 연결 키"를 두레이가 받지 않았어요. Claude의 플러그인 설정에서 애딘 키트의 두레이 연결 키를 새 키로 바꾸거나 비운 뒤 다시 "두레이 연결해줘"라고 말해 주세요.' };
     }
     const url = await form.open(tokens.disconnectedAt());
     return {
       connected: false,
       url,
-      message: `${rejected ? '저장한 토큰을 두레이가 받지 않았어요. ' : ''}링크를 브라우저에서 열고 두레이 개인 토큰을 붙여 넣어 주세요. 토큰은 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 만들어요. ${tokens.note()} 대화와 애딘 키트 서버로는 보내지 않아요. 토큰을 대화에 붙여 넣지 마세요. 링크는 이 PC에서만 열리고 ${Math.round(CONNECT_TTL_MS / 60_000)}분 동안 쓸 수 있어요. 연결하면 Claude에 알려 주세요.`,
+      message: `${rejected ? '저장한 연결 키를 두레이가 받지 않았어요. ' : ''}링크를 브라우저에서 열고 두레이 연결 키를 붙여 넣어 주세요. 연결 키는 두레이 웹에서 설정 > 보안 > 개인 액세스 토큰(API)으로 가서 토큰 발급을 누르면 나오는 글자예요. ${tokens.note()} 대화와 애딘 키트로는 보내지 않아요. 연결 키를 대화에 붙여 넣지 마세요. 링크는 이 PC에서만 열리고 ${Math.round(CONNECT_TTL_MS / 60_000)}분 동안 쓸 수 있어요. 연결하면 Claude에 알려 주세요.`,
     };
   }
 
   function disconnect() {
     form.close();
     const removed = tokens.remove();
-    const configuredNote = tokens.configured() ? ' 플러그인 설정의 "두레이 개인 토큰"은 Claude의 플러그인 설정에서 직접 지워 주세요.' : '';
-    return { message: `${removed ? '이 PC에 저장한 두레이 토큰을 지웠어요.' : '이 PC에 저장한 두레이 토큰이 없어요.'}${configuredNote}` };
+    const configuredNote = tokens.configured() ? ' 플러그인 설정의 "두레이 연결 키"는 Claude의 플러그인 설정에서 직접 지워 주세요.' : '';
+    return { message: `${removed ? '이 PC에 저장한 두레이 연결 키를 지웠어요.' : '이 PC에 저장한 두레이 연결 키가 없어요.'}${configuredNote}` };
   }
 
   return { dooray_schedule: withBadge(schedule), dooray_tasks: withBadge(tasks), dooray_task: withBadge(task), dooray_connect: connect, dooray_disconnect: disconnect };

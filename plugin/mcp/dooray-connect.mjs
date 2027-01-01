@@ -20,7 +20,7 @@ export function doorayTokenStore(home, vault = systemVault(home)) {
   const isMine = st => typeof process.getuid !== 'function' || st.uid === process.getuid();
   // Windows의 Node는 파일 권한 비트를 0o666처럼 돌려주고 chmod로 좁힐 수도 없어, 권한 비트 검사는 Windows가 아닐 때만 한다.
   const loose = (st, bits) => process.platform !== 'win32' && (st.mode & bits) !== 0;
-  const unsafe = () => Object.assign(new Error('저장한 두레이 토큰 파일을 다른 사람도 바꿀 수 있는 상태라 쓰지 않았어요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.'), { unsafe: true });
+  const unsafe = () => Object.assign(new Error('저장한 두레이 연결 키 파일을 다른 사람도 바꿀 수 있는 상태라 쓰지 않았어요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.'), { unsafe: true });
   const configured = () => {
     const value = process.env.DOORAY_TOKEN;
     return !value || value.startsWith('${') ? '' : value.trim();
@@ -61,7 +61,7 @@ export function doorayTokenStore(home, vault = systemVault(home)) {
       error = e;
     }
     dropPlaintext();
-    if (error) throw Object.assign(new Error('예전에 저장한 두레이 토큰을 보안 저장소로 옮기지 못해 지웠어요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.', { cause: error }), { vault: true });
+    if (error) throw Object.assign(new Error('예전에 저장한 두레이 연결 키를 보안 저장소로 옮기지 못해 지웠어요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.', { cause: error }), { vault: true });
   };
   const saved = () => {
     const state = read();
@@ -76,7 +76,7 @@ export function doorayTokenStore(home, vault = systemVault(home)) {
   const ownHome = () => {
     fs.mkdirSync(home, { recursive: true, mode: 0o700 });
     const st = fs.lstatSync(home);
-    if (!st.isDirectory() || !isMine(st)) throw new Error('애딘 키트 폴더가 내 폴더가 아니라 두레이 토큰을 저장하지 않았어요.');
+    if (!st.isDirectory() || !isMine(st)) throw new Error('애딘 키트 폴더가 내 폴더가 아니라 두레이 연결 키를 저장하지 않았어요.');
     if (loose(st, 0o077)) fs.chmodSync(home, 0o700);
   };
   // 다른 MCP 프로세스가 쓰는 도중의 파일을 읽지 않도록 임시 파일에 다 쓴 뒤 이름을 바꾼다.
@@ -100,7 +100,7 @@ export function doorayTokenStore(home, vault = systemVault(home)) {
   // 그 사이 다른 프로세스가 연결한 값(더 나중 시각)이 이긴다. 그 값이 폐기됐으면 조회가 거절되고, 다시 연결하면 새 페이지 시각으로 풀린다.
   // 저장 시각을 실제 저장 시각으로 바꾸면 끊기 전에 연 페이지의 값이 되살아나므로 바꾸지 않는다.
   const save = (token, since) => {
-    const disconnected = () => Object.assign(new Error('연결을 끊어 이 토큰은 쓰지 않아요.'), { disconnected: true });
+    const disconnected = () => Object.assign(new Error('연결을 끊어 이 연결 키는 쓰지 않아요.'), { disconnected: true });
     let state, replace = false;
     try { state = read(); } catch (e) { if (!e.unsafe) throw e; state = {}; replace = true; } // 안전하지 않은 파일은 새 파일로 바꾼다.
     if (Number(state.disconnectedAt) >= since) throw disconnected();
@@ -140,11 +140,11 @@ const STYLE = 'body{font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothi
   + 'button{margin-top:1rem;width:100%;padding:.75rem;font-size:1rem;border:0;border-radius:.5rem;background:#111;color:#fff;cursor:pointer}'
   + '.error{color:#b42318;font-weight:600}.muted{color:#555;font-size:.92rem}';
 const pageHtml = (title, body) => `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
-const DEFAULT_NOTE = '토큰은 암호화해서 이 PC에만 저장해요.';
+const DEFAULT_NOTE = '연결 키는 암호화해서 이 PC에만 저장해요.';
 const formHtml = (error, note = DEFAULT_NOTE) => pageHtml('애딘 키트 두레이 연결', `<h1>두레이 연결</h1>
-<p>두레이 개인 토큰을 붙여 넣어 주세요. 토큰은 두레이 웹의 설정 &gt; 보안 &gt; 개인 액세스 토큰(API) &gt; 토큰 발급에서 만들어요.</p>
+<p>두레이 연결 키를 붙여 넣어 주세요. 두레이 웹에서 설정 &gt; 보안 &gt; 개인 액세스 토큰(API)으로 가서 토큰 발급을 누르면 나오는 글자예요.</p>
 ${error ? `<p class="error" role="alert">${escapeHtml(error)}</p>` : ''}
-<form method="post"><label for="token">두레이 개인 토큰</label>
+<form method="post"><label for="token">두레이 연결 키</label>
 <input id="token" name="token" type="password" autocomplete="off" required autofocus>
 <button type="submit">연결하기</button></form>
 <p class="muted">${escapeHtml(note)} Claude와의 대화와 애딘 키트 서버로는 보내지 않아요.</p>`);
@@ -204,16 +204,16 @@ export function connectPage({ verify, onConnected, ttlMs, note }) {
       body += chunk;
     }
     const token = (new URLSearchParams(body).get('token') ?? '').trim();
-    if (!token) return send(400, formHtml('토큰을 입력해 주세요.', note));
-    if (!validTokenFormat(token)) return send(400, formHtml('토큰 형식이 맞지 않아요. 두레이에서 복사한 토큰만 붙여 넣어 주세요.', note));
+    if (!token) return send(400, formHtml('연결 키를 붙여 넣어 주세요.', note));
+    if (!validTokenFormat(token)) return send(400, formHtml('연결 키 형식이 맞지 않아요. 두레이에서 복사한 글자만 붙여 넣어 주세요.', note));
     // 확인하는 동안 들어온 제출은 받지 않는다. 둘 다 통과하면 나중 것이 먼저 것을 덮어쓴다.
-    if (session.busy) return send(409, formHtml('앞에서 넣은 토큰을 확인하고 있어요. 잠시 뒤 이 페이지를 새로 고쳐 주세요.', note));
+    if (session.busy) return send(409, formHtml('앞에서 넣은 연결 키를 확인하고 있어요. 잠시 뒤 이 페이지를 새로 고쳐 주세요.', note));
     session.busy = true;
     try {
       await verify(token);
     } catch (e) {
       // 오류 문장에 토큰이 들어가지 않도록 우리가 정한 문장만 보여 준다.
-      return send(400, formHtml(e.rejected ? '두레이가 이 토큰을 받지 않았어요. 토큰을 다시 확인해 주세요.' : '두레이에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.', note));
+      return send(400, formHtml(e.rejected ? '두레이가 이 연결 키를 받지 않았어요. 두레이에서 새로 만들어 다시 붙여 넣어 주세요.' : '두레이에 연결하지 못했어요. 인터넷 연결을 확인하고 다시 시도해 주세요.', note));
     } finally {
       session.busy = false;
     }

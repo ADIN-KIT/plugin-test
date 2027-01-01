@@ -14,14 +14,14 @@ const KEYCHAIN_NOT_FOUND = 44; // security가 항목을 찾지 못했을 때 돌
 const SECRET_TOOL_NOT_FOUND = 1; // secret-tool은 항목이 없을 때와 키링에 닿지 못할 때 모두 1로 끝난다.
 const COMMAND_TIMEOUT_MS = 15_000;
 
-export const MEMORY_ONLY_NOTICE = '이 PC의 보안 저장소를 쓸 수 없어 토큰을 Claude를 끌 때까지만 기억해요. Claude를 다시 켜면 "두레이 연결해줘"라고 말해 다시 연결해 주세요.';
+export const MEMORY_ONLY_NOTICE = '이 PC의 보안 저장소를 쓸 수 없어 두레이 연결 키를 Claude를 끌 때까지만 기억해요. Claude를 다시 켜면 "두레이 연결해줘"라고 말해 다시 연결해 주세요.';
 
 // vault: 참이면 보안 저장소 명령이 실패한 것. 연결 안내는 이 오류를 새 링크로 다시 연결하게 한다.
 const failed = message => Object.assign(new Error(message), { vault: true });
-const readFailed = () => failed('두레이 토큰을 보안 저장소에서 읽지 못했어요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.');
-const writeFailed = () => failed('두레이 토큰을 보안 저장소에 저장하지 못했어요.');
+const readFailed = () => failed('두레이 연결 키를 보안 저장소에서 읽지 못했어요. "두레이 연결해줘"라고 말해 다시 연결해 주세요.');
+const writeFailed = () => failed('두레이 연결 키를 보안 저장소에 저장하지 못했어요.');
 // 지우지 못해도 연결을 끊은 시각보다 먼저 저장한 값은 쓰지 않는다(dooray-connect.mjs).
-const deleteFailed = () => failed('두레이 토큰을 보안 저장소에서 지우지 못했어요. 연결은 끊어 이 토큰을 더 쓰지 않아요.');
+const deleteFailed = () => failed('두레이 연결 키를 보안 저장소에서 지우지 못했어요. 연결은 끊어 이 키를 더 쓰지 않아요.');
 
 // run(command, args, input) → { status, stdout, error }. 시험에서 바꿔 끼운다.
 export function runCommand(command, args, input) {
@@ -175,6 +175,6 @@ export function systemVault(home, { platform = process.platform, run = runComman
 
 // 입력 페이지에 적는 저장 방식. 보안 저장소가 없을 수 있는 Linux는 그 경우까지 적는다.
 export function storageNote(platform = process.platform, env = process.env) {
-  if (!env.ADIN_SECRET_TOOL && (platform === 'darwin' || platform === 'win32')) return '토큰은 암호화해서 이 PC에만 저장해요.';
-  return '토큰은 이 PC의 보안 저장소에 암호화해서 저장해요. 보안 저장소가 없으면 Claude를 끌 때까지만 기억해요.';
+  if (!env.ADIN_SECRET_TOOL && (platform === 'darwin' || platform === 'win32')) return '연결 키는 암호화해서 이 PC에만 저장해요.';
+  return '연결 키는 이 PC의 보안 저장소에 암호화해서 저장해요. 보안 저장소가 없으면 Claude를 끌 때까지만 기억해요.';
 }

@@ -244,7 +244,7 @@ const handlers = {
   // 서버가 정한 개인 버전 이름을 사용자에게 보일 문장으로 함께 전한다(#468).
   save_skill_edit: async ({ skill, ...edit }) => {
     const r = await request('POST', `skills/${e(skill)}/edits`, edit);
-    return r.myVersionName ? { ...r, myVersion: `내 버전 v${r.myVersionName}에 자동 저장했어요. 웹의 내 스킬에서 기록을 보고 되돌릴 수 있어요.` } : r;
+    return r.myVersionName ? { ...r, myVersion: `내 버전 v${r.myVersionName}에 자동 저장했어요. 웹의 나의 키트에서 기록을 보고 되돌릴 수 있어요.` } : r;
   },
   set_sharing: async ({ share, editId }) => {
     if (typeof share !== 'boolean') throw new Error('반영 요청 여부(share)를 true 또는 false로 입력해 주세요.');
@@ -364,7 +364,7 @@ async function cancelUnwantedReview(r) {
     await request('DELETE', `me/skill-uploads/${e(r.id)}?status=PENDING`);
     return { submitted: false, canceled: true, id: r.id, skillId: r.skillId, message: `${unsupported} 사용자가 고르지 않은 검토라 올린 요청을 바로 취소했어요. 서버가 업데이트된 뒤 다시 올려 주세요.` };
   } catch (err) {
-    return { submitted: true, canceled: false, ...r, message: `${unsupported} 바로 취소하려 했지만 취소하지 못했어요(${err.message}). 웹의 내 스킬에서 이 요청(ID ${r.id})을 취소해 주세요.` };
+    return { submitted: true, canceled: false, ...r, message: `${unsupported} 바로 취소하려 했지만 취소하지 못했어요(${err.message}). 웹의 나의 키트에서 이 요청(ID ${r.id})을 취소해 주세요.` };
   }
 }
 // 상태는 서버 응답을 따른다. 요청한 share가 아니라 실제로 저장된 상태로 안내하기 위함이다.
@@ -684,8 +684,9 @@ function parseBody(text, contentType) {
   try { return JSON.parse(text); } catch { return null; }
 }
 // token을 주면 세션 파일 대신 그 토큰으로 보낸다. 사용자가 동의한 계정으로만 노하우를 저장하기 위함이다(#718 리뷰 2).
+// x-adin-plugin-version으로 서버가 옛 플러그인에 업데이트를 안내하거나, 지원하지 않는 버전을 426으로 막는다(#958).
 async function request(method, route, body, token = readState(sessionFile)?.token ?? '') {
-  const headers = { authorization: `Bearer ${token}`, 'x-adin-client': 'mcp', 'x-adin-conversation': conversation, ...(body !== undefined && { 'content-type': 'application/json' }) };
+  const headers = { authorization: `Bearer ${token}`, 'x-adin-client': 'mcp', 'x-adin-plugin-version': pluginVersion, 'x-adin-conversation': conversation, ...(body !== undefined && { 'content-type': 'application/json' }) };
   const r = await fetch(`${url}/api/v1/${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10_000) });
   const data = parseBody(await r.text(), r.headers.get('content-type'));
   if (!r.ok) {

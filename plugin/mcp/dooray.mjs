@@ -2,6 +2,7 @@
 // API 형식: https://helpdesk.dooray.com/share/pages/9wWo-xwiR66BO5LGshgVTg/2939987647631384419
 import { DOORAY_DATA_RULE, limit, plainText, quote } from './dooray-text.mjs';
 import { connectPage, doorayTokenStore, validTokenFormat } from './dooray-connect.mjs';
+import { MEMORY_ONLY_NOTICE } from './secret-store.mjs';
 
 const base = (process.env.DOORAY_API_URL ?? 'https://api.dooray.com').replace(/\/$/, '');
 
@@ -242,8 +243,9 @@ const verify = async token => {
 };
 
 // 처음 조회에 성공하면 온보딩의 두레이 연결 배지를 기록한다. 기록하지 못해도 조회 결과는 돌려준다.
-export function doorayHandlers({ recordBadge, home }) {
-  tokens = doorayTokenStore(home);
+// vault는 시험에서 보안 저장소를 바꿔 끼울 때만 준다.
+export function doorayHandlers({ recordBadge, home, vault }) {
+  tokens = doorayTokenStore(home, vault);
   const withBadge = fn => async args => {
     const result = await fn(args);
     const notice = await recordBadge();
@@ -251,19 +253,31 @@ export function doorayHandlers({ recordBadge, home }) {
   };
   const form = connectPage({
     verify,
-    onConnected: async (token, since) => { tokens.save(token, since); return recordBadge(); },
+    onConnected: async (token, since) => {
+      const { persistent } = tokens.save(token, since);
+      const badge = await recordBadge();
+      return [persistent ? '' : MEMORY_ONLY_NOTICE, badge].filter(Boolean).join(' ');
+    },
     ttlMs: CONNECT_TTL_MS,
+    note: tokens.note(),
   });
 
   async function connect() {
     let token, rejected = false;
-    try { token = tokens.current(); } catch (e) { if (!e.unsafe) throw e; token = ''; rejected = true; }
+    try { token = tokens.current(); } catch (e) {
+      // 안전하지 않은 파일은 저장 토큰을 못 쓴 것으로, 보안 저장소 오류는 연결이 없는 것으로 보고 새 링크를 준다.
+      if (e.unsafe) rejected = true;
+      else if (!e.vault) throw e;
+      token = '';
+    }
     if (token && !validTokenFormat(token)) { token = ''; rejected = true; }
     if (token) {
       try {
         await verify(token);
         form.close();
-        const notice = await recordBadge();
+        const badge = await recordBadge();
+        // 예전 평문 토큰을 옮길 때 보안 저장소를 못 써 메모리에 뒀으면 알린다.
+        const notice = [tokens.memoryOnly() && !tokens.configured() ? MEMORY_ONLY_NOTICE : '', badge].filter(Boolean).join(' ');
         return { connected: true, message: '두레이가 연결돼 있어요. "오늘 일정 알려줘"라고 말해 보세요.', ...(notice && { notice }) };
       } catch (e) {
         if (!e.rejected) throw e;
@@ -278,7 +292,7 @@ export function doorayHandlers({ recordBadge, home }) {
     return {
       connected: false,
       url,
-      message: `${rejected ? '저장한 토큰을 두레이가 받지 않았어요. ' : ''}링크를 브라우저에서 열고 두레이 개인 토큰을 붙여 넣어 주세요. 토큰은 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 만들어요. 토큰은 이 PC에만 저장되고 대화와 애딘 키트 서버로는 보내지 않아요. 토큰을 대화에 붙여 넣지 마세요. 링크는 이 PC에서만 열리고 ${Math.round(CONNECT_TTL_MS / 60_000)}분 동안 쓸 수 있어요. 연결하면 Claude에 알려 주세요.`,
+      message: `${rejected ? '저장한 토큰을 두레이가 받지 않았어요. ' : ''}링크를 브라우저에서 열고 두레이 개인 토큰을 붙여 넣어 주세요. 토큰은 두레이 웹의 설정 > 보안 > 개인 액세스 토큰(API) > 토큰 발급에서 만들어요. ${tokens.note()} 대화와 애딘 키트 서버로는 보내지 않아요. 토큰을 대화에 붙여 넣지 마세요. 링크는 이 PC에서만 열리고 ${Math.round(CONNECT_TTL_MS / 60_000)}분 동안 쓸 수 있어요. 연결하면 Claude에 알려 주세요.`,
     };
   }
 
